@@ -47,7 +47,7 @@ class LaporanKeuanganApp extends StatelessWidget {
           elevation: 0,
           centerTitle: true,
         ),
-        cardTheme: CardTheme(
+        cardTheme: CardThemeData(
           color: AppColors.surface,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),
@@ -460,7 +460,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   color: AppColors.surface,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(16),
-                    side: BorderSide(color: AppColors.gold.withOpacity(0.4)),
+                    side: BorderSide(color: AppColors.gold.withValues(alpha: 0.4)),
                   ),
                   child: Padding(
                     padding: const EdgeInsets.all(16),
@@ -547,7 +547,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                               leading: CircleAvatar(
                                 backgroundColor: isVoid
                                     ? AppColors.surfaceLight
-                                    : (isIncome ? AppColors.income : AppColors.expense).withOpacity(0.18),
+                                    : (isIncome ? AppColors.income : AppColors.expense).withValues(alpha: 0.18),
                                 child: Icon(
                                   isVoid
                                       ? Icons.block_rounded
@@ -739,7 +739,7 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
                 child: ChoiceChip(
                   label: const Text('Pemasukan'),
                   selected: _type == 'income',
-                  selectedColor: AppColors.income.withOpacity(0.25),
+                  selectedColor: AppColors.income.withValues(alpha: 0.25),
                   onSelected: (_) => setState(() {
                     _type = 'income';
                     _categoryController.text = 'Penjualan';
@@ -751,7 +751,7 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
                 child: ChoiceChip(
                   label: const Text('Pengeluaran'),
                   selected: _type == 'expense',
-                  selectedColor: AppColors.expense.withOpacity(0.25),
+                  selectedColor: AppColors.expense.withValues(alpha: 0.25),
                   onSelected: (_) => setState(() {
                     _type = 'expense';
                     _categoryController.text = 'Belanja Bahan';

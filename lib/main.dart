@@ -440,7 +440,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           num totalKeluar = 0;
 
           for (final doc in docs) {
-            final data = doc.data();
+            final data = doc.data() as Map<String, dynamic>;
             if (data['status'] == 'void') continue;
             final amount = (data['amount'] ?? 0) as num;
             if (data['type'] == 'income') {
@@ -533,7 +533,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         itemCount: docs.length,
                         itemBuilder: (context, index) {
                           final doc = docs[index];
-                          final data = doc.data();
+                          final data = doc.data() as Map<String, dynamic>;
                           final isIncome = data['type'] == 'income';
                           final isVoid = data['status'] == 'void';
                           final isLocked = data['isLocked'] == true;

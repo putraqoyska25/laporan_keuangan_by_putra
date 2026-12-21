@@ -8,10 +8,9 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-// Alias tipe Firestore agar pendek & tidak terpotong saat disalin di HP
+// Alias tipe Firestore agar pendek & mudah dicek
 typedef FsSnapshot = QuerySnapshot<Map<String, dynamic>>;
 typedef FsDoc = QueryDocumentSnapshot<Map<String, dynamic>>;
-
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp();
@@ -31,6 +30,35 @@ const Color kTextMuted = Color(0xFF9AA5B1);
 String formatRupiah(num value) {
   final f = NumberFormat.currency(locale: 'id_ID', symbol: 'Rp ', decimalDigits: 0);
   return f.format(value);
+}
+
+String formatAngka(num value) {
+  final f = NumberFormat.decimalPattern('id_ID');
+  return f.format(value);
+}
+
+num parseAngka(String text) {
+  final clean = text.replaceAll(RegExp(r'[^0-9]'), '');
+  return num.tryParse(clean) ?? 0;
+}
+
+// ======================= FORMATTER TITIK RIBUAN OTOMATIS =======================
+class ThousandsSeparatorInputFormatter extends TextInputFormatter {
+  final NumberFormat _formatter = NumberFormat.decimalPattern('id_ID');
+
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
+    final digitsOnly = newValue.text.replaceAll(RegExp(r'[^0-9]'), '');
+    if (digitsOnly.isEmpty) {
+      return const TextEditingValue(text: '', selection: TextSelection.collapsed(offset: 0));
+    }
+    final numVal = int.tryParse(digitsOnly) ?? 0;
+    final formatted = _formatter.format(numVal);
+    return TextEditingValue(
+      text: formatted,
+      selection: TextSelection.collapsed(offset: formatted.length),
+    );
+  }
 }
 
 // ======================= PILIHAN IKON WARNA-WARNI =======================
@@ -89,7 +117,7 @@ const List<TxCategory> kCategories = [
   TxCategory('Perawatan Alat', 'expense', 'asset'),
   TxCategory('Penyusutan Aset Bulanan', 'expense', 'asset'),
   TxCategory('Pembelian Aset Tetap (Kompor/Freezer)', 'asset_buy', 'asset'),
-  TxCategory('Modal Disetor Owner', 'equity_in', 'bank'),
+  TxCategory('Modal Disetor / Saldo Awal', 'equity_in', 'bank'),
   TxCategory('Prive / Tarik Pribadi Owner', 'equity_out', 'wallet'),
   TxCategory('Hutang / Talangan Belanja', 'hutang', 'debt'),
   TxCategory('Piutang Pelanggan', 'piutang', 'debt'),
@@ -107,7 +135,7 @@ String typeLabel(String type) {
     case 'asset_buy':
       return 'Beli Aset Tetap';
     case 'equity_in':
-      return 'Modal Disetor';
+      return 'Modal Disetor (Ekuitas)';
     case 'equity_out':
       return 'Prive Owner';
     case 'hutang':
@@ -182,33 +210,41 @@ Future<void> applyWalletBalanceChange({
   } catch (_) {}
 }
 
-// ======================= DIALOG KONFIRMASI HAPUS =======================
-Future<bool> showDeleteConfirmDialog(BuildContext context, String title, String detail) async {
+// ======================= DIALOG KONFIRMASI UNIVERSAL =======================
+Future<bool> showActionConfirmDialog(
+  BuildContext context, {
+  required String title,
+  required String message,
+  String confirmText = 'Ya, Lanjutkan',
+  Color confirmColor = kGold,
+  IconData icon = Icons.help_outline,
+}) async {
   final result = await showDialog<bool>(
     context: context,
+    barrierDismissible: false,
     builder: (ctx) => AlertDialog(
       backgroundColor: kCardDark,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       title: Row(
         children: [
-          const Icon(Icons.warning_amber_rounded, color: kRed),
+          Icon(icon, color: confirmColor),
           const SizedBox(width: 8),
-          Expanded(child: Text(title, style: const TextStyle(color: Colors.white, fontSize: 18))),
+          Expanded(child: Text(title, style: const TextStyle(color: Colors.white, fontSize: 17))),
         ],
       ),
-      content: Text(
-        'Yakin ingin menghapus "$detail"?\nTindakan ini tidak dapat dibatalkan.',
-        style: const TextStyle(color: Colors.white70),
-      ),
+      content: Text(message, style: const TextStyle(color: Colors.white70, height: 1.4)),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(ctx, false),
           child: const Text('Batal', style: TextStyle(color: kTextMuted)),
         ),
         ElevatedButton(
-          style: ElevatedButton.styleFrom(backgroundColor: kRed, foregroundColor: Colors.white),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: confirmColor,
+            foregroundColor: confirmColor == kGold ? Colors.black : Colors.white,
+          ),
           onPressed: () => Navigator.pop(ctx, true),
-          child: const Text('Hapus'),
+          child: Text(confirmText, style: const TextStyle(fontWeight: FontWeight.bold)),
         ),
       ],
     ),
@@ -216,14 +252,27 @@ Future<bool> showDeleteConfirmDialog(BuildContext context, String title, String 
   return result == true;
 }
 
+Future<bool> showDeleteConfirmDialog(BuildContext context, String title, String detail) {
+  return showActionConfirmDialog(
+    context,
+    title: title,
+    message: 'Yakin ingin menghapus "$detail"?\nTindakan ini tidak dapat dibatalkan.',
+    confirmText: 'Hapus',
+    confirmColor: kRed,
+    icon: Icons.warning_amber_rounded,
+  );
+}
+
 // ======================= LOG AKTIVITAS (NOTIFIKASI) =======================
 Future<void> recordActivityLog({
+  required String storeId,
   required String action,
   required String message,
   required String actorName,
 }) async {
   try {
     await FirebaseFirestore.instance.collection('activity_logs').add({
+      'storeId': storeId,
       'action': action,
       'message': message,
       'actorName': actorName,
@@ -276,7 +325,7 @@ class AuthGate extends StatelessWidget {
   }
 }
 
-// ======================= HALAMAN LOGIN =======================
+// ======================= HALAMAN LOGIN (MULTI-OWNER & PILIHAN PERAN) =======================
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
 
@@ -285,24 +334,139 @@ class LoginPage extends StatefulWidget {
 }
 
 class _LoginPageState extends State<LoginPage> {
+  final _nameCtrl = TextEditingController();
+  final _storeCtrl = TextEditingController();
   final _emailCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
+
+  String _selectedRole = 'owner'; // 'owner', 'kepala_toko', 'karyawan'
+  bool _isRegisterMode = false;
   bool _obscure = true;
   bool _loading = false;
 
-  Future<void> _login() async {
-    if (_emailCtrl.text.trim().isEmpty || _passCtrl.text.isEmpty) {
+  Future<void> _submit() async {
+    final email = _emailCtrl.text.trim();
+    final pass = _passCtrl.text.trim();
+
+    if (email.isEmpty || pass.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Email dan password wajib diisi.')),
       );
       return;
     }
+
+    if (_isRegisterMode && _selectedRole == 'owner') {
+      final name = _nameCtrl.text.trim();
+      final storeName = _storeCtrl.text.trim();
+      if (name.isEmpty || storeName.isEmpty || pass.length < 6) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Isi nama lengkap, nama usaha, dan password minimal 6 karakter.')),
+        );
+        return;
+      }
+
+      final ok = await showActionConfirmDialog(
+        context,
+        title: 'Konfirmasi Daftar Usaha Baru',
+        message: 'Daftarkan "$storeName" atas nama Owner "$name" dengan email "$email"?',
+        confirmText: 'Daftar Sekarang',
+      );
+      if (!ok) return;
+
+      setState(() => _loading = true);
+      try {
+        final cred = await FirebaseAuth.instance.createUserWithEmailAndPassword(email: email, password: pass);
+        final uid = cred.user!.uid;
+        final storeId = 'store_$uid';
+
+        await FirebaseFirestore.instance.collection('stores').doc(storeId).set({
+          'name': storeName,
+          'ownerUid': uid,
+          'createdAt': FieldValue.serverTimestamp(),
+        });
+
+        await FirebaseFirestore.instance.collection('users').doc(uid).set({
+          'name': name,
+          'email': email,
+          'role': 'owner',
+          'storeId': storeId,
+          'storeName': storeName,
+          'status': 'active',
+          'createdAt': FieldValue.serverTimestamp(),
+        });
+      } on FirebaseAuthException catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(e.message ?? 'Pendaftaran gagal'), backgroundColor: kRed),
+          );
+        }
+      } finally {
+        if (mounted) setState(() => _loading = false);
+      }
+      return;
+    }
+
+    // Mode Masuk (Login)
     setState(() => _loading = true);
     try {
-      await FirebaseAuth.instance.signInWithEmailAndPassword(
-        email: _emailCtrl.text.trim(),
-        password: _passCtrl.text.trim(),
-      );
+      final cred = await FirebaseAuth.instance.signInWithEmailAndPassword(email: email, password: pass);
+      final doc = await FirebaseFirestore.instance.collection('users').doc(cred.user!.uid).get();
+
+      if (!doc.exists || doc.data() == null) {
+        await FirebaseAuth.instance.signOut();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Akun Anda belum terdaftar atau akses telah dihapus oleh Owner.'),
+              backgroundColor: kRed,
+            ),
+          );
+        }
+        return;
+      }
+
+      final data = doc.data()!;
+      final status = (data['status'] ?? 'active').toString();
+      final actualRole = (data['role'] ?? 'karyawan').toString();
+
+      if (status == 'pending') {
+        await FirebaseAuth.instance.signOut();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Akun Anda sedang menunggu persetujuan akses dari Owner.'),
+              backgroundColor: kOrange,
+            ),
+          );
+        }
+        return;
+      }
+
+      if (status == 'revoked') {
+        await FirebaseAuth.instance.signOut();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Akses akun Anda telah dinonaktifkan oleh Owner.'),
+              backgroundColor: kRed,
+            ),
+          );
+        }
+        return;
+      }
+
+      if (actualRole != _selectedRole) {
+        await FirebaseAuth.instance.signOut();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Peran tidak cocok. Akun ini terdaftar sebagai ${actualRole.toUpperCase()}.'),
+              backgroundColor: kRed,
+            ),
+          );
+        }
+        return;
+      }
     } on FirebaseAuthException catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -314,25 +478,112 @@ class _LoginPageState extends State<LoginPage> {
     }
   }
 
+  Future<void> _forgotPassword() async {
+    final email = _emailCtrl.text.trim();
+    if (email.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Ketik email Anda dulu di kolom Email, lalu tekan Lupa Password.')),
+      );
+      return;
+    }
+    final ok = await showActionConfirmDialog(
+      context,
+      title: 'Kirim Reset Password?',
+      message: 'Link untuk mereset kata sandi akan dikirim ke:\n$email',
+      confirmText: 'Kirim Link',
+    );
+    if (!ok) return;
+
+    setState(() => _loading = true);
+    try {
+      await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Link reset password telah dikirim ke $email'), backgroundColor: kGreen),
+        );
+      }
+    } on FirebaseAuthException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.message ?? 'Gagal mengirim email reset'), backgroundColor: kRed),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final isOwnerSelected = _selectedRole == 'owner';
+
     return Scaffold(
       body: Center(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
+          padding: const EdgeInsets.all(20),
           child: Card(
             color: kCardDark,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
             child: Padding(
-              padding: const EdgeInsets.all(24),
+              padding: const EdgeInsets.all(22),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(Icons.account_balance_wallet, size: 56, color: kGold),
-                  const SizedBox(height: 12),
-                  const Text('GOLD SARO', style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: kGold)),
-                  const Text('Laporan Keuangan by Putra', style: TextStyle(color: kTextMuted)),
-                  const SizedBox(height: 24),
+                  const Icon(Icons.account_balance_wallet, size: 52, color: kGold),
+                  const SizedBox(height: 10),
+                  const Text('Laporan Keuangan', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: kGold)),
+                  const Text('by Putra • Standar SAK EMKM', style: TextStyle(color: kTextMuted, fontSize: 12)),
+                  const SizedBox(height: 18),
+                  const Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text('Masuk / Daftar Sebagai:', style: TextStyle(color: kTextMuted, fontSize: 12)),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      _roleChip('owner', 'Owner'),
+                      const SizedBox(width: 6),
+                      _roleChip('kepala_toko', 'Kepala Toko'),
+                      const SizedBox(width: 6),
+                      _roleChip('karyawan', 'Karyawan'),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  if (!isOwnerSelected)
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      margin: const EdgeInsets.only(bottom: 12),
+                      decoration: BoxDecoration(
+                        color: kBgDark,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: kBlue.withOpacity(0.5)),
+                      ),
+                      child: const Text(
+                        'Akun Kepala Toko & Karyawan didaftarkan oleh Owner usaha Anda. Gunakan email & password yang diberikan Owner.',
+                        style: TextStyle(color: Colors.white70, fontSize: 12),
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  if (_isRegisterMode && isOwnerSelected) ...[
+                    TextField(
+                      controller: _nameCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Nama Lengkap Owner',
+                        prefixIcon: Icon(Icons.person_outline),
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _storeCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Nama Usaha / Toko (mis: GOLD SARO)',
+                        prefixIcon: Icon(Icons.storefront_outlined),
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
                   TextField(
                     controller: _emailCtrl,
                     keyboardType: TextInputType.emailAddress,
@@ -342,7 +593,7 @@ class _LoginPageState extends State<LoginPage> {
                       border: OutlineInputBorder(),
                     ),
                   ),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 12),
                   TextField(
                     controller: _passCtrl,
                     obscureText: _obscure,
@@ -356,23 +607,65 @@ class _LoginPageState extends State<LoginPage> {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 20),
+                  if (!_isRegisterMode)
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(
+                        onPressed: _loading ? null : _forgotPassword,
+                        child: const Text('Lupa Password?', style: TextStyle(color: kGold, fontSize: 13)),
+                      ),
+                    )
+                  else
+                    const SizedBox(height: 14),
                   SizedBox(
                     width: double.infinity,
                     height: 48,
                     child: ElevatedButton(
                       style: ElevatedButton.styleFrom(backgroundColor: kGold, foregroundColor: Colors.black),
-                      onPressed: _loading ? null : _login,
+                      onPressed: _loading ? null : _submit,
                       child: _loading
                           ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black))
-                          : const Text('Masuk', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                          : Text(
+                              _isRegisterMode && isOwnerSelected ? 'Daftar Usaha Baru' : 'Masuk',
+                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                            ),
                     ),
                   ),
+                  if (isOwnerSelected) ...[
+                    const SizedBox(height: 10),
+                    TextButton(
+                      onPressed: _loading ? null : () => setState(() => _isRegisterMode = !_isRegisterMode),
+                      child: Text(
+                        _isRegisterMode ? 'Sudah punya akun Owner? Masuk di sini' : 'Owner baru? Daftar Usaha Baru',
+                        style: const TextStyle(color: kGold, fontSize: 13),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _roleChip(String value, String label) {
+    final selected = _selectedRole == value;
+    return Expanded(
+      child: ChoiceChip(
+        label: Center(
+          child: Text(label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: selected ? Colors.black : Colors.white)),
+        ),
+        selected: selected,
+        selectedColor: kGold,
+        backgroundColor: kBgDark,
+        onSelected: (_) {
+          setState(() {
+            _selectedRole = value;
+            if (value != 'owner') _isRegisterMode = false;
+          });
+        },
       ),
     );
   }
@@ -391,6 +684,8 @@ class _MainShellState extends State<MainShell> {
   int _tabIndex = 0;
   String _role = 'karyawan';
   String _userName = 'Pengguna';
+  String _storeId = '';
+  String _storeName = 'GOLD SARO';
   bool _profileLoaded = false;
   StreamSubscription? _logSub;
   DateTime _appStartTime = DateTime.now();
@@ -422,13 +717,22 @@ class _MainShellState extends State<MainShell> {
       final doc = await FirebaseFirestore.instance.collection('users').doc(widget.user.uid).get();
       if (doc.exists && doc.data() != null) {
         final d = doc.data()!;
+        final status = (d['status'] ?? 'active').toString();
+        if (status != 'active') {
+          await FirebaseAuth.instance.signOut();
+          return;
+        }
         _role = (d['role'] ?? 'karyawan').toString().toLowerCase();
         _userName = (d['name'] ?? widget.user.email ?? 'Pengguna').toString();
+        _storeId = (d['storeId'] ?? 'store_${widget.user.uid}').toString();
+        _storeName = (d['storeName'] ?? 'Usaha Saya').toString();
       } else {
-        _userName = widget.user.email ?? 'Pengguna';
+        await FirebaseAuth.instance.signOut();
+        return;
       }
     } catch (_) {
       _userName = widget.user.email ?? 'Pengguna';
+      _storeId = 'store_${widget.user.uid}';
     }
 
     if (mounted) {
@@ -439,8 +743,10 @@ class _MainShellState extends State<MainShell> {
 
   void _listenRealtimeLogs() {
     _logSub?.cancel();
+    if (_storeId.isEmpty) return;
     _logSub = FirebaseFirestore.instance
         .collection('activity_logs')
+        .where('storeId', isEqualTo: _storeId)
         .orderBy('createdAt', descending: true)
         .limit(1)
         .snapshots()
@@ -488,13 +794,15 @@ class _MainShellState extends State<MainShell> {
     }
 
     final pages = [
-      DashboardPage(user: widget.user, userName: _userName, role: _role),
-      WalletsPage(user: widget.user, userName: _userName, role: _role),
-      ReportPage(user: widget.user, userName: _userName, role: _role),
+      DashboardPage(user: widget.user, userName: _userName, role: _role, storeId: _storeId, storeName: _storeName),
+      WalletsPage(user: widget.user, userName: _userName, role: _role, storeId: _storeId),
+      ReportPage(user: widget.user, userName: _userName, role: _role, storeId: _storeId),
       SettingsPage(
         user: widget.user,
         userName: _userName,
         role: _role,
+        storeId: _storeId,
+        storeName: _storeName,
         notifIn: _notifIn,
         notifOut: _notifOut,
         notifCreate: _notifCreate,
@@ -539,7 +847,16 @@ class DashboardPage extends StatelessWidget {
   final User user;
   final String userName;
   final String role;
-  const DashboardPage({super.key, required this.user, required this.userName, required this.role});
+  final String storeId;
+  final String storeName;
+  const DashboardPage({
+    super.key,
+    required this.user,
+    required this.userName,
+    required this.role,
+    required this.storeId,
+    required this.storeName,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -548,7 +865,7 @@ class DashboardPage extends StatelessWidget {
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('GOLD SARO', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
+            Text(storeName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
             Text('$userName • ${role.toUpperCase()}', style: const TextStyle(fontSize: 12, color: kTextMuted)),
           ],
         ),
@@ -556,13 +873,26 @@ class DashboardPage extends StatelessWidget {
           if (role == 'owner')
             IconButton(
               icon: const Icon(Icons.group_add),
-              tooltip: 'Kelola Tim GOLD SARO',
-              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const TeamManagementPage())),
+              tooltip: 'Kelola Tim',
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => TeamManagementPage(storeId: storeId, storeName: storeName, actorName: userName)),
+              ),
             ),
           IconButton(
             icon: const Icon(Icons.logout),
             tooltip: 'Keluar',
-            onPressed: () => FirebaseAuth.instance.signOut(),
+            onPressed: () async {
+              final ok = await showActionConfirmDialog(
+                context,
+                title: 'Keluar Akun?',
+                message: 'Yakin ingin keluar dari akun $userName?',
+                confirmText: 'Keluar',
+                confirmColor: kRed,
+                icon: Icons.logout,
+              );
+              if (ok) await FirebaseAuth.instance.signOut();
+            },
           ),
         ],
       ),
@@ -573,11 +903,15 @@ class DashboardPage extends StatelessWidget {
         label: const Text('Transaksi', style: TextStyle(fontWeight: FontWeight.bold)),
         onPressed: () => Navigator.push(
           context,
-          MaterialPageRoute(builder: (_) => AddEditTransactionPage(userName: userName, role: role)),
+          MaterialPageRoute(builder: (_) => AddEditTransactionPage(storeId: storeId, userName: userName, role: role)),
         ),
       ),
       body: StreamBuilder<FsSnapshot>(
-        stream: FirebaseFirestore.instance.collection('transactions').orderBy('date', descending: true).snapshots(),
+        stream: FirebaseFirestore.instance
+            .collection('transactions')
+            .where('storeId', isEqualTo: storeId)
+            .orderBy('date', descending: true)
+            .snapshots(),
         builder: (context, snap) {
           if (snap.hasError) {
             return Center(
@@ -666,7 +1000,7 @@ class DashboardPage extends StatelessWidget {
                       Text('Belum ada transaksi.', style: TextStyle(fontWeight: FontWeight.bold)),
                       SizedBox(height: 6),
                       Text(
-                        'Tekan tombol "+ Transaksi" di bawah atau buka Pengaturan > Panduan Standar Akuntansi UMKM untuk melihat contoh pencatatan.',
+                        'Tekan tombol "+ Transaksi" di bawah atau buat Dompet baru dengan Saldo Awal (otomatis tercatat sebagai Modal Disetor).',
                         textAlign: TextAlign.center,
                         style: TextStyle(color: kTextMuted, fontSize: 13),
                       ),
@@ -712,8 +1046,16 @@ class DashboardPage extends StatelessWidget {
                               child: InkWell(
                                 onTap: () async {
                                   final next = status == 'Lunas' ? 'Belum Lunas' : 'Lunas';
+                                  final ok = await showActionConfirmDialog(
+                                    context,
+                                    title: 'Ubah Status?',
+                                    message: 'Ubah status "$title" (${formatRupiah(amount)}) dari $status menjadi $next?',
+                                    confirmText: 'Ubah Status',
+                                  );
+                                  if (!ok) return;
                                   await FirebaseFirestore.instance.collection('transactions').doc(doc.id).update({'debtStatus': next});
                                   await recordActivityLog(
+                                    storeId: storeId,
                                     action: 'update',
                                     message: 'Status $title diubah jadi $next',
                                     actorName: userName,
@@ -754,6 +1096,7 @@ class DashboardPage extends StatelessWidget {
                                   context,
                                   MaterialPageRoute(
                                     builder: (_) => AddEditTransactionPage(
+                                      storeId: storeId,
                                       docId: doc.id,
                                       existingData: d,
                                       userName: userName,
@@ -787,6 +1130,7 @@ class DashboardPage extends StatelessWidget {
                                   );
                                   await FirebaseFirestore.instance.collection('transactions').doc(doc.id).delete();
                                   await recordActivityLog(
+                                    storeId: storeId,
                                     action: 'delete',
                                     message: 'Menghapus transaksi $title (${formatRupiah(amount)})',
                                     actorName: userName,
@@ -834,21 +1178,30 @@ class WalletsPage extends StatelessWidget {
   final User user;
   final String userName;
   final String role;
-  const WalletsPage({super.key, required this.user, required this.userName, required this.role});
+  final String storeId;
+  const WalletsPage({super.key, required this.user, required this.userName, required this.role, required this.storeId});
 
-  Future<void> _seedExampleWallets() async {
+  Future<void> _seedExampleWallets(BuildContext context) async {
+    final ok = await showActionConfirmDialog(
+      context,
+      title: 'Buat Dompet Bawaan?',
+      message: 'Akan membuat 5 contoh dompet bawaan (Tabungan Rekening, Tunai Kasir, Alat & Modal, Event & Donasi, Balance).',
+      confirmText: 'Buat Sekarang',
+    );
+    if (!ok) return;
+
     final col = FirebaseFirestore.instance.collection('wallets');
     final examples = [
-      {'name': 'Tabungan Rekening', 'balance': 0, 'includeInTotal': true, 'iconKey': 'bank', 'notify': true},
-      {'name': 'Tunai (Kasir)', 'balance': 0, 'includeInTotal': true, 'iconKey': 'wallet', 'notify': true},
-      {'name': 'Alat & Modal', 'balance': 0, 'includeInTotal': false, 'iconKey': 'asset', 'notify': false},
-      {'name': 'Dompet Event & Donasi', 'balance': 0, 'includeInTotal': false, 'iconKey': 'event', 'notify': false},
-      {'name': 'Dompet Balance', 'balance': 0, 'includeInTotal': false, 'iconKey': 'balance', 'notify': false},
+      {'storeId': storeId, 'name': 'Tabungan Rekening', 'balance': 0, 'includeInTotal': true, 'iconKey': 'bank', 'notify': true},
+      {'storeId': storeId, 'name': 'Tunai (Kasir)', 'balance': 0, 'includeInTotal': true, 'iconKey': 'wallet', 'notify': true},
+      {'storeId': storeId, 'name': 'Alat & Modal', 'balance': 0, 'includeInTotal': false, 'iconKey': 'asset', 'notify': false},
+      {'storeId': storeId, 'name': 'Dompet Event & Donasi', 'balance': 0, 'includeInTotal': false, 'iconKey': 'event', 'notify': false},
+      {'storeId': storeId, 'name': 'Dompet Balance', 'balance': 0, 'includeInTotal': false, 'iconKey': 'balance', 'notify': false},
     ];
     for (final e in examples) {
       await col.add(e);
     }
-    await recordActivityLog(action: 'create', message: 'Memuat contoh dompet bawaan GOLD SARO', actorName: userName);
+    await recordActivityLog(storeId: storeId, action: 'create', message: 'Memuat contoh dompet bawaan', actorName: userName);
   }
 
   @override
@@ -863,13 +1216,13 @@ class WalletsPage extends StatelessWidget {
               tooltip: 'Tambah Dompet',
               onPressed: () => Navigator.push(
                 context,
-                MaterialPageRoute(builder: (_) => AddEditWalletPage(userName: userName)),
+                MaterialPageRoute(builder: (_) => AddEditWalletPage(storeId: storeId, userName: userName)),
               ),
             ),
         ],
       ),
       body: StreamBuilder<FsSnapshot>(
-        stream: FirebaseFirestore.instance.collection('wallets').snapshots(),
+        stream: FirebaseFirestore.instance.collection('wallets').where('storeId', isEqualTo: storeId).snapshots(),
         builder: (context, snap) {
           if (snap.hasError) {
             return Center(child: Text('Error: ${snap.error}', style: const TextStyle(color: kRed)));
@@ -890,7 +1243,7 @@ class WalletsPage extends StatelessWidget {
                     const Text('Belum ada Dompet / Pos Kas', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
                     const SizedBox(height: 8),
                     const Text(
-                      'Tekan tombol di bawah untuk membuat contoh dompet bawaan (Tabungan Rekening, Tunai, Alat & Modal, Event & Donasi, Balance) yang bisa langsung Anda edit.',
+                      'Tekan tombol di bawah untuk membuat contoh dompet bawaan atau tekan ikon + di pojok kanan atas.',
                       textAlign: TextAlign.center,
                       style: TextStyle(color: kTextMuted),
                     ),
@@ -900,7 +1253,7 @@ class WalletsPage extends StatelessWidget {
                         style: ElevatedButton.styleFrom(backgroundColor: kGold, foregroundColor: Colors.black),
                         icon: const Icon(Icons.auto_fix_high),
                         label: const Text('Isi Contoh Dompet Bawaan'),
-                        onPressed: _seedExampleWallets,
+                        onPressed: () => _seedExampleWallets(context),
                       ),
                   ],
                 ),
@@ -950,7 +1303,7 @@ class WalletsPage extends StatelessWidget {
                     Navigator.push(
                       context,
                       MaterialPageRoute(
-                        builder: (_) => AddEditWalletPage(docId: doc.id, existingData: d, userName: userName),
+                        builder: (_) => AddEditWalletPage(storeId: storeId, docId: doc.id, existingData: d, userName: userName),
                       ),
                     );
                   } else if (v == 'delete') {
@@ -963,7 +1316,7 @@ class WalletsPage extends StatelessWidget {
                     final ok = await showDeleteConfirmDialog(context, 'Hapus Dompet', name);
                     if (!ok) return;
                     await FirebaseFirestore.instance.collection('wallets').doc(doc.id).delete();
-                    await recordActivityLog(action: 'delete', message: 'Menghapus dompet $name', actorName: userName);
+                    await recordActivityLog(storeId: storeId, action: 'delete', message: 'Menghapus dompet $name', actorName: userName);
                   }
                 },
                 itemBuilder: (_) => const [
@@ -978,10 +1331,11 @@ class WalletsPage extends StatelessWidget {
 }
 
 class AddEditWalletPage extends StatefulWidget {
+  final String storeId;
   final String? docId;
   final Map<String, dynamic>? existingData;
   final String userName;
-  const AddEditWalletPage({super.key, this.docId, this.existingData, required this.userName});
+  const AddEditWalletPage({super.key, required this.storeId, this.docId, this.existingData, required this.userName});
 
   @override
   State<AddEditWalletPage> createState() => _AddEditWalletPageState();
@@ -1001,7 +1355,8 @@ class _AddEditWalletPageState extends State<AddEditWalletPage> {
     if (widget.existingData != null) {
       final d = widget.existingData!;
       _nameCtrl.text = (d['name'] ?? '').toString();
-      _balCtrl.text = (d['balance'] ?? 0).toString();
+      final initBal = (d['balance'] ?? 0) as num;
+      _balCtrl.text = formatAngka(initBal);
       _includeInTotal = (d['includeInTotal'] ?? true) == true;
       _notify = (d['notify'] ?? true) == true;
       _iconKey = (d['iconKey'] ?? 'wallet').toString();
@@ -1010,10 +1365,26 @@ class _AddEditWalletPageState extends State<AddEditWalletPage> {
 
   Future<void> _save() async {
     final name = _nameCtrl.text.trim();
-    if (name.isEmpty) return;
+    if (name.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Nama dompet wajib diisi.')));
+      return;
+    }
+    final bal = parseAngka(_balCtrl.text);
+    final isNew = widget.docId == null;
+
+    final ok = await showActionConfirmDialog(
+      context,
+      title: isNew ? 'Konfirmasi Tambah Dompet' : 'Konfirmasi Ubah Dompet',
+      message: isNew
+          ? 'Buat dompet "$name" dengan saldo awal ${formatRupiah(bal)}?\n${bal > 0 ? 'Saldo awal akan otomatis tercatat sebagai Modal Disetor (Ekuitas) di daftar Transaksi.' : ''}'
+          : 'Simpan perubahan pada dompet "$name" (Saldo: ${formatRupiah(bal)})?',
+      confirmText: isNew ? 'Simpan Dompet' : 'Simpan Perubahan',
+    );
+    if (!ok) return;
+
     setState(() => _saving = true);
-    final bal = num.tryParse(_balCtrl.text.replaceAll(RegExp(r'[^0-9-]'), '')) ?? 0;
     final payload = {
+      'storeId': widget.storeId,
       'name': name,
       'balance': bal,
       'includeInTotal': _includeInTotal,
@@ -1021,12 +1392,31 @@ class _AddEditWalletPageState extends State<AddEditWalletPage> {
       'iconKey': _iconKey,
     };
     final col = FirebaseFirestore.instance.collection('wallets');
-    if (widget.docId == null) {
-      await col.add(payload);
-      await recordActivityLog(action: 'create', message: 'Menambah dompet baru: $name', actorName: widget.userName);
+    if (isNew) {
+      final docRef = await col.add(payload);
+      // Otomatis catat Saldo Awal > 0 sebagai Modal Disetor (Ekuitas) sesuai SAK EMKM
+      if (bal > 0) {
+        await FirebaseFirestore.instance.collection('transactions').add({
+          'storeId': widget.storeId,
+          'category': 'Modal Disetor / Saldo Awal',
+          'type': 'equity_in',
+          'iconKey': 'bank',
+          'amount': bal,
+          'note': 'Saldo awal dompet $name',
+          'walletId': docRef.id,
+          'walletName': name,
+          'toWalletId': '',
+          'toWalletName': '',
+          'debtStatus': '',
+          'createdBy': FirebaseAuth.instance.currentUser?.uid ?? '',
+          'createdByName': widget.userName,
+          'date': FieldValue.serverTimestamp(),
+        });
+      }
+      await recordActivityLog(storeId: widget.storeId, action: 'create', message: 'Menambah dompet baru: $name', actorName: widget.userName);
     } else {
       await col.doc(widget.docId).update(payload);
-      await recordActivityLog(action: 'update', message: 'Mengubah dompet: $name', actorName: widget.userName);
+      await recordActivityLog(storeId: widget.storeId, action: 'update', message: 'Mengubah dompet: $name', actorName: widget.userName);
     }
     if (mounted) Navigator.pop(context);
   }
@@ -1046,7 +1436,12 @@ class _AddEditWalletPageState extends State<AddEditWalletPage> {
           TextField(
             controller: _balCtrl,
             keyboardType: TextInputType.number,
-            decoration: const InputDecoration(labelText: 'Saldo Awal (Rp)', border: OutlineInputBorder()),
+            inputFormatters: [ThousandsSeparatorInputFormatter()],
+            decoration: const InputDecoration(
+              labelText: 'Saldo Awal (Rp)',
+              prefixText: 'Rp ',
+              border: OutlineInputBorder(),
+            ),
           ),
           const SizedBox(height: 14),
           SwitchListTile(
@@ -1104,11 +1499,19 @@ class _AddEditWalletPageState extends State<AddEditWalletPage> {
 
 // ======================= FORM TAMBAH / EDIT TRANSAKSI =======================
 class AddEditTransactionPage extends StatefulWidget {
+  final String storeId;
   final String? docId;
   final Map<String, dynamic>? existingData;
   final String userName;
   final String role;
-  const AddEditTransactionPage({super.key, this.docId, this.existingData, required this.userName, required this.role});
+  const AddEditTransactionPage({
+    super.key,
+    required this.storeId,
+    this.docId,
+    this.existingData,
+    required this.userName,
+    required this.role,
+  });
 
   @override
   State<AddEditTransactionPage> createState() => _AddEditTransactionPageState();
@@ -1131,7 +1534,8 @@ class _AddEditTransactionPageState extends State<AddEditTransactionPage> {
     super.initState();
     if (widget.existingData != null) {
       final d = widget.existingData!;
-      _amountCtrl.text = (d['amount'] ?? '').toString();
+      final initAmt = (d['amount'] ?? 0) as num;
+      _amountCtrl.text = initAmt > 0 ? formatAngka(initAmt) : '';
       _noteCtrl.text = (d['note'] ?? '').toString();
       _selectedIconKey = (d['iconKey'] ?? 'food').toString();
       _walletId = (d['walletId'] ?? '').toString();
@@ -1145,7 +1549,7 @@ class _AddEditTransactionPageState extends State<AddEditTransactionPage> {
   }
 
   Future<void> _save() async {
-    final amt = num.tryParse(_amountCtrl.text.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
+    final amt = parseAngka(_amountCtrl.text);
     if (amt <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Masukkan nominal yang valid.')));
       return;
@@ -1157,8 +1561,18 @@ class _AddEditTransactionPageState extends State<AddEditTransactionPage> {
       return;
     }
 
+    final isNew = widget.docId == null;
+    final ok = await showActionConfirmDialog(
+      context,
+      title: isNew ? 'Konfirmasi Simpan Transaksi' : 'Konfirmasi Ubah Transaksi',
+      message: '${_selectedCategory.name}\nNominal: ${formatRupiah(amt)}\nDompet: $_walletName\n\nPastikan nominal sudah benar sebelum menyimpan.',
+      confirmText: isNew ? 'Simpan' : 'Simpan Perubahan',
+    );
+    if (!ok) return;
+
     setState(() => _saving = true);
     final payload = {
+      'storeId': widget.storeId,
       'category': _selectedCategory.name,
       'type': _selectedCategory.type,
       'iconKey': _selectedIconKey,
@@ -1175,7 +1589,7 @@ class _AddEditTransactionPageState extends State<AddEditTransactionPage> {
     };
 
     final col = FirebaseFirestore.instance.collection('transactions');
-    if (widget.docId == null) {
+    if (isNew) {
       await col.add(payload);
       await applyWalletBalanceChange(
         walletId: _walletId,
@@ -1187,6 +1601,7 @@ class _AddEditTransactionPageState extends State<AddEditTransactionPage> {
           ? 'in'
           : 'out';
       await recordActivityLog(
+        storeId: widget.storeId,
         action: act,
         message: '${_selectedCategory.name}: ${formatRupiah(amt)}',
         actorName: widget.userName,
@@ -1208,6 +1623,7 @@ class _AddEditTransactionPageState extends State<AddEditTransactionPage> {
         amount: amt,
       );
       await recordActivityLog(
+        storeId: widget.storeId,
         action: 'update',
         message: 'Edit transaksi ${_selectedCategory.name}: ${formatRupiah(amt)}',
         actorName: widget.userName,
@@ -1249,11 +1665,16 @@ class _AddEditTransactionPageState extends State<AddEditTransactionPage> {
           TextField(
             controller: _amountCtrl,
             keyboardType: TextInputType.number,
-            decoration: const InputDecoration(labelText: 'Nominal (Rp)', border: OutlineInputBorder()),
+            inputFormatters: [ThousandsSeparatorInputFormatter()],
+            decoration: const InputDecoration(
+              labelText: 'Nominal (Rp)',
+              prefixText: 'Rp ',
+              border: OutlineInputBorder(),
+            ),
           ),
           const SizedBox(height: 14),
           StreamBuilder<FsSnapshot>(
-            stream: FirebaseFirestore.instance.collection('wallets').snapshots(),
+            stream: FirebaseFirestore.instance.collection('wallets').where('storeId', isEqualTo: widget.storeId).snapshots(),
             builder: (context, snap) {
               final wallets = snap.data?.docs ?? [];
               if (wallets.isEmpty) {
@@ -1379,7 +1800,8 @@ class ReportPage extends StatefulWidget {
   final User user;
   final String userName;
   final String role;
-  const ReportPage({super.key, required this.user, required this.userName, required this.role});
+  final String storeId;
+  const ReportPage({super.key, required this.user, required this.userName, required this.role, required this.storeId});
 
   @override
   State<ReportPage> createState() => _ReportPageState();
@@ -1434,7 +1856,7 @@ class _ReportPageState extends State<ReportPage> {
           ),
           Expanded(
             child: StreamBuilder<FsSnapshot>(
-              stream: FirebaseFirestore.instance.collection('transactions').snapshots(),
+              stream: FirebaseFirestore.instance.collection('transactions').where('storeId', isEqualTo: widget.storeId).snapshots(),
               builder: (context, snap) {
                 if (!snap.hasData) return const Center(child: CircularProgressIndicator(color: kGold));
                 num omzet = 0, hpp = 0, beban = 0, modal = 0, prive = 0, asetBeli = 0, hutang = 0, piutang = 0;
@@ -1481,7 +1903,7 @@ class _ReportPageState extends State<ReportPage> {
                             _row('LABA / RUGI BERSIH', labaBersih, labaBersih >= 0 ? kGold : kRed),
                             const SizedBox(height: 12),
                             _row('Beli Aset Tetap (Investasi)', asetBeli, kGold),
-                            _row('Modal Disetor (Ekuitas)', modal, kTextMuted),
+                            _row('Modal Disetor (Ekuitas)', modal, kGold),
                             _row('Prive Owner (Non-Beban)', prive, kTextMuted),
                             _row('Hutang Belum Lunas', hutang, kOrange),
                             _row('Piutang Belum Lunas', piutang, kBlue),
@@ -1527,6 +1949,8 @@ class SettingsPage extends StatelessWidget {
   final User user;
   final String userName;
   final String role;
+  final String storeId;
+  final String storeName;
   final bool notifIn, notifOut, notifCreate, notifUpdate, notifDelete;
   final String customToneName;
   final Function(bool, bool, bool, bool, bool, String) onPrefsChanged;
@@ -1536,6 +1960,8 @@ class SettingsPage extends StatelessWidget {
     required this.user,
     required this.userName,
     required this.role,
+    required this.storeId,
+    required this.storeName,
     required this.notifIn,
     required this.notifOut,
     required this.notifCreate,
@@ -1583,10 +2009,13 @@ class SettingsPage extends StatelessWidget {
             Card(
               child: ListTile(
                 leading: const CircleAvatar(backgroundColor: kBlue, child: Icon(Icons.group, color: Colors.white)),
-                title: const Text('Kelola Tim GOLD SARO', style: TextStyle(fontWeight: FontWeight.bold)),
-                subtitle: const Text('Tambah / hapus akun Kepala Toko & Karyawan'),
+                title: const Text('Kelola Tim & Akses', style: TextStyle(fontWeight: FontWeight.bold)),
+                subtitle: const Text('Tambah / nonaktifkan / hapus akun Kepala Toko & Karyawan'),
                 trailing: const Icon(Icons.chevron_right),
-                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const TeamManagementPage())),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => TeamManagementPage(storeId: storeId, storeName: storeName, actorName: userName)),
+                ),
               ),
             ),
           const SizedBox(height: 20),
@@ -1675,13 +2104,13 @@ class GuidePage extends StatelessWidget {
             '1. Tiga Aliran Kas Wajib Dipisah (SAK EMKM)',
             '• Operasional: Jualan ayam/minuman, beli bahan baku (HPP), bayar gaji/listrik.\n'
             '• Investasi: Beli alat besar (kompor, freezer, deep fryer). Jangan langsung dianggap biaya rugi 1 hari.\n'
-            '• Pendanaan: Modal disetor owner, prive (tarik pribadi), dan pinjaman/hutang.',
+            '• Pendanaan: Modal disetor owner, saldo awal dompet, prive (tarik pribadi), dan pinjaman/hutang.',
           ),
           _guideCard(
             '2. Cara Membaca Laba Kotor vs Laba Bersih',
             '• Laba Kotor = Omzet Penjualan − HPP (Ayam, bumbu, beras, gas, kemasan).\n'
             '• Laba Bersih = Laba Kotor − Beban Operasional (Gaji, listrik, sewa, bensin).\n'
-            '• Transfer antar dompet, modal, dan prive TIDAK BOLEH masuk hitungan Laba/Rugi.',
+            '• Transfer antar dompet, modal, saldo awal, dan prive TIDAK BOLEH masuk hitungan Laba/Rugi.',
           ),
           _guideCard(
             '3. Penyusutan Aset Tetap (Depresiasi)',
@@ -1692,7 +2121,7 @@ class GuidePage extends StatelessWidget {
           _guideCard(
             '4. Contoh Salah vs Benar (Wajib Dipahami Tim)',
             '❌ SALAH: Modal awal Rp 2.000.000 dicatat sebagai Pemasukan Penjualan.\n'
-            '✅ BENAR: Catat sebagai "Modal Disetor Owner".\n\n'
+            '✅ BENAR: Catat sebagai "Modal Disetor / Saldo Awal".\n\n'
             '❌ SALAH: Tarik tunai Rekening ke Kasir dicatat Pengeluaran & Pemasukan.\n'
             '✅ BENAR: Catat sebagai "Transfer Antar Dompet".\n\n'
             '❌ SALAH: Jajan / ojek pribadi owner masuk Beban Toko.\n'
@@ -1702,7 +2131,7 @@ class GuidePage extends StatelessWidget {
           ),
           _guideCard(
             '5. Hak Akses & Keamanan Data',
-            '• Owner: Akses penuh, kelola tim, hapus data (wajib konfirmasi).\n'
+            '• Owner: Akses penuh, kelola tim, cabut/hapus akses staf, hapus data (wajib konfirmasi).\n'
             '• Kepala Toko: Tambah/edit dompet & transaksi, hapus transaksi (wajib konfirmasi).\n'
             '• Karyawan: Mencatat transaksi harian & melihat panduan.',
           ),
@@ -1729,9 +2158,12 @@ class GuidePage extends StatelessWidget {
   }
 }
 
-// ======================= KELOLA TIM (DENGAN IKON MATA PASSWORD) =======================
+// ======================= KELOLA TIM (AKTIF / MENUNGGU / CABUT / HAPUS) =======================
 class TeamManagementPage extends StatefulWidget {
-  const TeamManagementPage({super.key});
+  final String storeId;
+  final String storeName;
+  final String actorName;
+  const TeamManagementPage({super.key, required this.storeId, required this.storeName, required this.actorName});
 
   @override
   State<TeamManagementPage> createState() => _TeamManagementPageState();
@@ -1742,16 +2174,30 @@ class _TeamManagementPageState extends State<TeamManagementPage> {
   final _emailCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
   String _role = 'karyawan';
+  String _status = 'active';
   bool _obscurePassword = true;
   bool _loading = false;
 
   Future<void> _addMember() async {
-    if (_nameCtrl.text.trim().isEmpty || _emailCtrl.text.trim().isEmpty || _passCtrl.text.length < 6) {
+    final name = _nameCtrl.text.trim();
+    final email = _emailCtrl.text.trim();
+    final pass = _passCtrl.text.trim();
+
+    if (name.isEmpty || email.isEmpty || pass.length < 6) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Isi nama, email, dan password minimal 6 karakter.')),
       );
       return;
     }
+
+    final ok = await showActionConfirmDialog(
+      context,
+      title: 'Konfirmasi Tambah Anggota',
+      message: 'Daftarkan "$name" ($email) sebagai ${_role.toUpperCase()} dengan status ${_status.toUpperCase()}?',
+      confirmText: 'Daftarkan',
+    );
+    if (!ok) return;
+
     setState(() => _loading = true);
     try {
       final tempApp = await Firebase.initializeApp(
@@ -1759,19 +2205,28 @@ class _TeamManagementPageState extends State<TeamManagementPage> {
         options: Firebase.app().options,
       );
       final cred = await FirebaseAuth.instanceFor(app: tempApp).createUserWithEmailAndPassword(
-        email: _emailCtrl.text.trim(),
-        password: _passCtrl.text.trim(),
+        email: email,
+        password: pass,
       );
       await FirebaseFirestore.instance.collection('users').doc(cred.user!.uid).set({
-        'name': _nameCtrl.text.trim(),
-        'email': _emailCtrl.text.trim(),
+        'name': name,
+        'email': email,
         'role': _role,
+        'storeId': widget.storeId,
+        'storeName': widget.storeName,
+        'status': _status,
         'createdAt': FieldValue.serverTimestamp(),
       });
       await tempApp.delete();
       _nameCtrl.clear();
       _emailCtrl.clear();
       _passCtrl.clear();
+      await recordActivityLog(
+        storeId: widget.storeId,
+        action: 'create',
+        message: 'Mendaftarkan anggota tim: $name (${_role.toUpperCase()})',
+        actorName: widget.actorName,
+      );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Anggota tim berhasil ditambahkan!')));
       }
@@ -1787,7 +2242,7 @@ class _TeamManagementPageState extends State<TeamManagementPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Kelola Tim GOLD SARO')),
+      appBar: AppBar(title: Text('Kelola Tim ${widget.storeName}')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -1834,6 +2289,18 @@ class _TeamManagementPageState extends State<TeamManagementPage> {
                       if (v != null) setState(() => _role = v);
                     },
                   ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    value: _status,
+                    decoration: const InputDecoration(labelText: 'Status Akses Awal', border: OutlineInputBorder()),
+                    items: const [
+                      DropdownMenuItem(value: 'active', child: Text('Aktif (Langsung Bisa Login)')),
+                      DropdownMenuItem(value: 'pending', child: Text('Menunggu (Tahan Akses Dulu)')),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setState(() => _status = v);
+                    },
+                  ),
                   const SizedBox(height: 14),
                   SizedBox(
                     width: double.infinity,
@@ -1852,7 +2319,7 @@ class _TeamManagementPageState extends State<TeamManagementPage> {
           const Text('Daftar Anggota Tim', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
           const SizedBox(height: 8),
           StreamBuilder<FsSnapshot>(
-            stream: FirebaseFirestore.instance.collection('users').snapshots(),
+            stream: FirebaseFirestore.instance.collection('users').where('storeId', isEqualTo: widget.storeId).snapshots(),
             builder: (context, snap) {
               if (!snap.hasData) return const Center(child: CircularProgressIndicator(color: kGold));
               final docs = snap.data!.docs;
@@ -1862,20 +2329,57 @@ class _TeamManagementPageState extends State<TeamManagementPage> {
                   final name = (d['name'] ?? 'Tanpa Nama').toString();
                   final email = (d['email'] ?? '').toString();
                   final role = (d['role'] ?? 'karyawan').toString().toUpperCase();
+                  final status = (d['status'] ?? 'active').toString();
+                  final statusColor = status == 'active'
+                      ? kGreen
+                      : status == 'pending'
+                          ? kOrange
+                          : kRed;
+
                   return Card(
                     child: ListTile(
-                      leading: const CircleAvatar(backgroundColor: kGold, child: Icon(Icons.person, color: Colors.black)),
+                      leading: CircleAvatar(backgroundColor: statusColor.withOpacity(0.2), child: Icon(Icons.person, color: statusColor)),
                       title: Text(name, style: const TextStyle(fontWeight: FontWeight.bold)),
-                      subtitle: Text('$email • $role'),
+                      subtitle: Text('$email • $role\nStatus: ${status.toUpperCase()}'),
+                      isThreeLine: true,
                       trailing: role == 'OWNER'
                           ? null
-                          : IconButton(
-                              icon: const Icon(Icons.delete_outline, color: kRed),
-                              onPressed: () async {
-                                final ok = await showDeleteConfirmDialog(context, 'Hapus Anggota Tim', name);
-                                if (!ok) return;
-                                await FirebaseFirestore.instance.collection('users').doc(doc.id).delete();
+                          : PopupMenuButton<String>(
+                              onSelected: (v) async {
+                                if (v == 'active' || v == 'pending' || v == 'revoked') {
+                                  final ok = await showActionConfirmDialog(
+                                    context,
+                                    title: 'Ubah Status Akses?',
+                                    message: 'Ubah status akses "$name" menjadi ${v.toUpperCase()}?',
+                                    confirmText: 'Ubah',
+                                    confirmColor: v == 'revoked' ? kRed : kGold,
+                                  );
+                                  if (!ok) return;
+                                  await FirebaseFirestore.instance.collection('users').doc(doc.id).update({'status': v});
+                                  await recordActivityLog(
+                                    storeId: widget.storeId,
+                                    action: 'update',
+                                    message: 'Status akses $name diubah ke ${v.toUpperCase()}',
+                                    actorName: widget.actorName,
+                                  );
+                                } else if (v == 'delete') {
+                                  final ok = await showDeleteConfirmDialog(context, 'Hapus Anggota Tim', name);
+                                  if (!ok) return;
+                                  await FirebaseFirestore.instance.collection('users').doc(doc.id).delete();
+                                  await recordActivityLog(
+                                    storeId: widget.storeId,
+                                    action: 'delete',
+                                    message: 'Menghapus anggota tim: $name',
+                                    actorName: widget.actorName,
+                                  );
+                                }
                               },
+                              itemBuilder: (_) => const [
+                                PopupMenuItem(value: 'active', child: Text('Aktifkan Akses')),
+                                PopupMenuItem(value: 'pending', child: Text('Tahan (Menunggu)')),
+                                PopupMenuItem(value: 'revoked', child: Text('Cabut Akses (Blokir)', style: TextStyle(color: kOrange))),
+                                PopupMenuItem(value: 'delete', child: Text('Hapus Akun dari Toko', style: TextStyle(color: kRed))),
+                              ],
                             ),
                     ),
                   );

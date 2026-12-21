@@ -9,8 +9,8 @@ import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 // Alias tipe Firestore agar pendek & tidak terpotong saat disalin di HP
-typedef FsSnapshot = QuerySnapshot>;
-typedef FsDoc = QueryDocumentSnapshot>;
+typedef FsSnapshot = QuerySnapshot<Map<String, dynamic>>;
+typedef FsDoc = QueryDocumentSnapshot<Map<String, dynamic>>;
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();

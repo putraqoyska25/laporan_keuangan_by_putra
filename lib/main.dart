@@ -382,7 +382,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       );
     }
 
-    Query> txQuery = FirebaseFirestore.instance
+    Query txQuery = FirebaseFirestore.instance
         .collection('transactions')
         .orderBy('createdAt', descending: true);
 
@@ -415,7 +415,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         icon: const Icon(Icons.add_rounded),
         label: const Text('Transaksi', style: TextStyle(fontWeight: FontWeight.bold)),
       ),
-      body: StreamBuilder<QuerySnapshot>>(
+      body: StreamBuilder<QuerySnapshot>(
         stream: txQuery.snapshots(),
         builder: (context, snapshot) {
           if (snapshot.hasError) {

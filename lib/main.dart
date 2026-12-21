@@ -103,7 +103,7 @@ class LaporanKeuanganApp extends StatelessWidget {
   }
 }
 
-// Helper format Rupiah tanpa perlu package eksternal tambahan
+// Helper format Rupiah tanpa package eksternal tambahan
 String formatRupiah(num amount) {
   final isNegative = amount < 0;
   final str = amount.abs().toStringAsFixed(0);
@@ -116,7 +116,7 @@ String formatRupiah(num amount) {
 }
 
 // ==========================================
-// AUTH GATE (CEK LOGIN & ROLE OTOMATIS)
+// AUTH GATE (CEK LOGIN OTOMATIS)
 // ==========================================
 class AuthGate extends StatelessWidget {
   const AuthGate({super.key});
@@ -143,7 +143,7 @@ class AuthGate extends StatelessWidget {
 }
 
 // ==========================================
-// HALAMAN LOGIN
+// HALAMAN LOGIN & DAFTAR AKUN OWNER
 // ==========================================
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -153,24 +153,54 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
+  final _nameController = TextEditingController();
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
+  bool _isRegisterMode = false;
   bool _isLoading = false;
   String? _error;
 
-  Future<void> _login() async {
+  Future<void> _submit() async {
+    final name = _nameController.text.trim();
+    final email = _emailController.text.trim();
+    final password = _passwordController.text.trim();
+
+    if (email.isEmpty || password.length < 6) {
+      setState(() {
+        _error = 'Isi email dengan benar dan password minimal 6 karakter.';
+      });
+      return;
+    }
+
     setState(() {
       _isLoading = true;
       _error = null;
     });
+
     try {
-      await FirebaseAuth.instance.signInWithEmailAndPassword(
-        email: _emailController.text.trim(),
-        password: _passwordController.text.trim(),
-      );
+      if (_isRegisterMode) {
+        final cred = await FirebaseAuth.instance.createUserWithEmailAndPassword(
+          email: email,
+          password: password,
+        );
+        final user = cred.user;
+        if (user != null) {
+          await FirebaseFirestore.instance.collection('users').doc(user.uid).set({
+            'name': name.isEmpty ? 'Owner GOLD SARO' : name,
+            'email': email,
+            'role': 'owner',
+            'createdAt': FieldValue.serverTimestamp(),
+          });
+        }
+      } else {
+        await FirebaseAuth.instance.signInWithEmailAndPassword(
+          email: email,
+          password: password,
+        );
+      }
     } on FirebaseAuthException catch (e) {
       setState(() {
-        _error = e.message ?? 'Login gagal. Periksa email dan password.';
+        _error = e.message ?? 'Proses gagal. Periksa email dan password.';
       });
     } catch (e) {
       setState(() {
@@ -183,6 +213,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   void dispose() {
+    _nameController.dispose();
     _emailController.dispose();
     _passwordController.dispose();
     super.dispose();
@@ -242,13 +273,33 @@ class _LoginScreenState extends State<LoginScreen> {
                     color: AppColors.textSecondary,
                   ),
                 ),
-                const SizedBox(height: 32),
+                const SizedBox(height: 28),
                 Card(
                   child: Padding(
                     padding: const EdgeInsets.all(20),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
+                        Text(
+                          _isRegisterMode ? 'Daftar Akun Owner' : 'Masuk ke Aplikasi',
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                            color: AppColors.gold,
+                          ),
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: 16),
+                        if (_isRegisterMode) ...[
+                          TextField(
+                            controller: _nameController,
+                            decoration: const InputDecoration(
+                              labelText: 'Nama Lengkap Owner',
+                              prefixIcon: Icon(Icons.person_outline, color: AppColors.gold),
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                        ],
                         TextField(
                           controller: _emailController,
                           keyboardType: TextInputType.emailAddress,
@@ -262,7 +313,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           controller: _passwordController,
                           obscureText: true,
                           decoration: const InputDecoration(
-                            labelText: 'Password',
+                            labelText: 'Password (min. 6 karakter)',
                             prefixIcon: Icon(Icons.lock_outline, color: AppColors.gold),
                           ),
                         ),
@@ -278,7 +329,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         SizedBox(
                           height: 48,
                           child: ElevatedButton(
-                            onPressed: _isLoading ? null : _login,
+                            onPressed: _isLoading ? null : _submit,
                             child: _isLoading
                                 ? const SizedBox(
                                     width: 22,
@@ -288,7 +339,24 @@ class _LoginScreenState extends State<LoginScreen> {
                                       color: AppColors.bgDark,
                                     ),
                                   )
-                                : const Text('MASUK'),
+                                : Text(_isRegisterMode ? 'DAFTAR SEBAGAI OWNER' : 'MASUK'),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        TextButton(
+                          onPressed: _isLoading
+                              ? null
+                              : () {
+                                  setState(() {
+                                    _isRegisterMode = !_isRegisterMode;
+                                    _error = null;
+                                  });
+                                },
+                          child: Text(
+                            _isRegisterMode
+                                ? 'Sudah punya akun? Masuk di sini'
+                                : 'Daftar Akun Owner (Setup Pertama)',
+                            style: const TextStyle(color: AppColors.goldSoft, fontSize: 13),
                           ),
                         ),
                       ],
@@ -317,6 +385,7 @@ class DashboardScreen extends StatefulWidget {
 
 class _DashboardScreenState extends State<DashboardScreen> {
   String _role = 'karyawan';
+  String _userName = '';
   bool _loadingRole = true;
 
   @override
@@ -335,6 +404,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         final data = doc.data()!;
         setState(() {
           _role = (data['role'] ?? 'karyawan').toString();
+          _userName = (data['name'] ?? '').toString();
         });
       }
     } catch (_) {
@@ -348,9 +418,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
   bool get isKepalaToko => _role == 'kepala_toko';
 
   String get roleLabel {
-    if (isOwner) return 'OWNER';
-    if (isKepalaToko) return 'KEPALA TOKO';
-    return 'KARYAWAN';
+    final prefix = _userName.isNotEmpty ? '$_userName • ' : '';
+    if (isOwner) return '${prefix}OWNER';
+    if (isKepalaToko) return '${prefix}KEPALA TOKO';
+    return '${prefix}KARYAWAN';
   }
 
   void _showAddTransactionSheet() {
@@ -362,6 +433,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       builder: (_) => AddTransactionSheet(userId: widget.user.uid, role: _role),
+    );
+  }
+
+  void _openTeamManagement() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const TeamManagementScreen()),
     );
   }
 
@@ -420,6 +498,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ],
         ),
         actions: [
+          if (isOwner)
+            IconButton(
+              icon: const Icon(Icons.group_add_rounded),
+              tooltip: 'Kelola Tim',
+              onPressed: _openTeamManagement,
+            ),
           IconButton(
             icon: const Icon(Icons.logout_rounded),
             tooltip: 'Keluar',
@@ -677,6 +761,210 @@ class _SummaryBox extends StatelessWidget {
           Text(
             formatRupiah(amount),
             style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: color),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ==========================================
+// HALAMAN KELOLA TIM (KHUSUS OWNER)
+// ==========================================
+class TeamManagementScreen extends StatefulWidget {
+  const TeamManagementScreen({super.key});
+
+  @override
+  State<TeamManagementScreen> createState() => _TeamManagementScreenState();
+}
+
+class _TeamManagementScreenState extends State<TeamManagementScreen> {
+  final _nameController = TextEditingController();
+  final _emailController = TextEditingController();
+  final _passwordController = TextEditingController();
+  String _selectedRole = 'karyawan';
+  bool _creating = false;
+
+  Future<void> _createTeamMember() async {
+    final name = _nameController.text.trim();
+    final email = _emailController.text.trim();
+    final password = _passwordController.text.trim();
+
+    if (name.isEmpty || email.isEmpty || password.length < 6) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Isi nama, email, dan password minimal 6 karakter.')),
+      );
+      return;
+    }
+
+    setState(() => _creating = true);
+    FirebaseApp? secondaryApp;
+    try {
+      // Pakai instance Firebase sekunder agar akun Owner TIDAK ter-logout
+      secondaryApp = await Firebase.initializeApp(
+        name: 'SecondaryUserCreate',
+        options: Firebase.app().options,
+      );
+      final secondaryAuth = FirebaseAuth.instanceFor(app: secondaryApp);
+      final cred = await secondaryAuth.createUserWithEmailAndPassword(
+        email: email,
+        password: password,
+      );
+      final newUid = cred.user?.uid;
+      if (newUid != null) {
+        await FirebaseFirestore.instance.collection('users').doc(newUid).set({
+          'name': name,
+          'email': email,
+          'role': _selectedRole,
+          'createdAt': FieldValue.serverTimestamp(),
+        });
+      }
+      await secondaryAuth.signOut();
+
+      _nameController.clear();
+      _emailController.clear();
+      _passwordController.clear();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Akun "$name" berhasil ditambahkan!')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Gagal membuat akun: $e')),
+        );
+      }
+    } finally {
+      if (secondaryApp != null) {
+        await secondaryApp.delete();
+      }
+      if (mounted) setState(() => _creating = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _emailController.dispose();
+    _passwordController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Kelola Tim GOLD SARO')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'Tambah Anggota Tim Baru',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: AppColors.gold),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _nameController,
+                    decoration: const InputDecoration(labelText: 'Nama Lengkap'),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _emailController,
+                    keyboardType: TextInputType.emailAddress,
+                    decoration: const InputDecoration(labelText: 'Email Login'),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _passwordController,
+                    obscureText: true,
+                    decoration: const InputDecoration(labelText: 'Password Awal (min. 6 karakter)'),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: ChoiceChip(
+                          label: const Text('Kepala Toko'),
+                          selected: _selectedRole == 'kepala_toko',
+                          selectedColor: AppColors.gold.withValues(alpha: 0.3),
+                          onSelected: (_) => setState(() => _selectedRole = 'kepala_toko'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: ChoiceChip(
+                          label: const Text('Karyawan'),
+                          selected: _selectedRole == 'karyawan',
+                          selectedColor: AppColors.gold.withValues(alpha: 0.3),
+                          onSelected: (_) => setState(() => _selectedRole = 'karyawan'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    height: 46,
+                    child: ElevatedButton(
+                      onPressed: _creating ? null : _createTeamMember,
+                      child: _creating
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.bgDark),
+                            )
+                          : const Text('TAMBAH AKUN'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 20),
+          const Text(
+            'Daftar Anggota Terdaftar',
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: AppColors.textPrimary),
+          ),
+          const SizedBox(height: 8),
+          StreamBuilder<QuerySnapshot>(
+            stream: FirebaseFirestore.instance.collection('users').snapshots(),
+            builder: (context, snapshot) {
+              if (snapshot.connectionState == ConnectionState.waiting) {
+                return const Center(child: CircularProgressIndicator(color: AppColors.gold));
+              }
+              final docs = snapshot.data?.docs ?? [];
+              if (docs.isEmpty) {
+                return const Text('Belum ada akun terdaftar.', style: TextStyle(color: AppColors.textSecondary));
+              }
+              return Column(
+                children: docs.map((doc) {
+                  final data = doc.data() as Map<String, dynamic>;
+                  final name = (data['name'] ?? '-').toString();
+                  final email = (data['email'] ?? '-').toString();
+                  final role = (data['role'] ?? 'karyawan').toString().toUpperCase();
+                  return Card(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    child: ListTile(
+                      leading: CircleAvatar(
+                        backgroundColor: AppColors.gold.withValues(alpha: 0.2),
+                        child: const Icon(Icons.person_rounded, color: AppColors.gold),
+                      ),
+                      title: Text(name, style: const TextStyle(fontWeight: FontWeight.w600)),
+                      subtitle: Text(email, style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+                      trailing: Chip(
+                        label: Text(role, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
+                        backgroundColor: AppColors.surfaceLight,
+                      ),
+                    ),
+                  );
+                }).toList(),
+              );
+            },
           ),
         ],
       ),

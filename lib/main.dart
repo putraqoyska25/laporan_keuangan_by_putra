@@ -8,6 +8,10 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+// Alias tipe Firestore agar pendek & tidak terpotong saat disalin di HP
+typedef FsSnapshot = QuerySnapshot>;
+typedef FsDoc = QueryDocumentSnapshot>;
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp();
@@ -64,16 +68,6 @@ AppIconOption getIconOption(String? key) {
 }
 
 // ======================= KATEGORI STANDAR AKUNTANSI (SAK EMKM) =======================
-// Tipe:
-// - income: Pendapatan Usaha (masuk Laba/Rugi)
-// - hpp: Harga Pokok Penjualan / Bahan Baku (mengurangi Laba Kotor)
-// - expense: Beban Operasional (mengurangi Laba Bersih)
-// - asset_buy: Pembelian Aset Tetap / Peralatan (TIDAK masuk Beban sekaligus; disusutkan bertahap)
-// - equity_in: Modal Disetor (TIDAK masuk Laba/Rugi)
-// - equity_out: Prive / Tarik Owner (TIDAK masuk Laba/Rugi)
-// - hutang: Hutang Usaha / Talangan Belanja (Kewajiban)
-// - piutang: Piutang Pelanggan (Hak Tagih)
-// - transfer: Mutasi antar dompet (TIDAK masuk Laba/Rugi)
 class TxCategory {
   final String name;
   final String type;
@@ -148,19 +142,18 @@ Color typeColor(String type) {
 }
 
 // ======================= HELPER SINKRONISASI SALDO DOMPET =======================
-// Mengembalikan efek perubahan saldo terhadap dompet utama (walletId)
 num walletDeltaForType(String type, num amount) {
   switch (type) {
     case 'income':
     case 'equity_in':
-    case 'hutang': // Uang kas bertambah dari pinjaman/talangan
+    case 'hutang':
       return amount;
     case 'hpp':
     case 'expense':
     case 'asset_buy':
     case 'equity_out':
-    case 'piutang': // Uang/barang keluar dulu, belum dibayar pelanggan
-    case 'transfer': // Dompet asal berkurang
+    case 'piutang':
+    case 'transfer':
       return -amount;
     default:
       return 0;
@@ -225,7 +218,7 @@ Future<bool> showDeleteConfirmDialog(BuildContext context, String title, String 
 
 // ======================= LOG AKTIVITAS (NOTIFIKASI) =======================
 Future<void> recordActivityLog({
-  required String action, // 'in', 'out', 'create', 'update', 'delete'
+  required String action,
   required String message,
   required String actorName,
 }) async {
@@ -583,7 +576,7 @@ class DashboardPage extends StatelessWidget {
           MaterialPageRoute(builder: (_) => AddEditTransactionPage(userName: userName, role: role)),
         ),
       ),
-      body: StreamBuilder<QuerySnapshot>>(
+      body: StreamBuilder<FsSnapshot>(
         stream: FirebaseFirestore.instance.collection('transactions').orderBy('date', descending: true).snapshots(),
         builder: (context, snap) {
           if (snap.hasError) {
@@ -875,7 +868,7 @@ class WalletsPage extends StatelessWidget {
             ),
         ],
       ),
-      body: StreamBuilder<QuerySnapshot>>(
+      body: StreamBuilder<FsSnapshot>(
         stream: FirebaseFirestore.instance.collection('wallets').snapshots(),
         builder: (context, snap) {
           if (snap.hasError) {
@@ -935,7 +928,7 @@ class WalletsPage extends StatelessWidget {
     );
   }
 
-  Widget _walletTile(BuildContext context, QueryDocumentSnapshot> doc) {
+  Widget _walletTile(BuildContext context, FsDoc doc) {
     final d = doc.data();
     final opt = getIconOption(d['iconKey']);
     final name = (d['name'] ?? 'Dompet').toString();
@@ -1109,7 +1102,7 @@ class _AddEditWalletPageState extends State<AddEditWalletPage> {
   }
 }
 
-// ======================= FORM TAMBAH / EDIT TRANSAKSI (SINKRON SALDO DOMPET) =======================
+// ======================= FORM TAMBAH / EDIT TRANSAKSI =======================
 class AddEditTransactionPage extends StatefulWidget {
   final String? docId;
   final Map<String, dynamic>? existingData;
@@ -1259,7 +1252,7 @@ class _AddEditTransactionPageState extends State<AddEditTransactionPage> {
             decoration: const InputDecoration(labelText: 'Nominal (Rp)', border: OutlineInputBorder()),
           ),
           const SizedBox(height: 14),
-          StreamBuilder<QuerySnapshot>>(
+          StreamBuilder<FsSnapshot>(
             stream: FirebaseFirestore.instance.collection('wallets').snapshots(),
             builder: (context, snap) {
               final wallets = snap.data?.docs ?? [];
@@ -1440,7 +1433,7 @@ class _ReportPageState extends State<ReportPage> {
             ),
           ),
           Expanded(
-            child: StreamBuilder<QuerySnapshot>>(
+            child: StreamBuilder<FsSnapshot>(
               stream: FirebaseFirestore.instance.collection('transactions').snapshots(),
               builder: (context, snap) {
                 if (!snap.hasData) return const Center(child: CircularProgressIndicator(color: kGold));
@@ -1858,7 +1851,7 @@ class _TeamManagementPageState extends State<TeamManagementPage> {
           const SizedBox(height: 20),
           const Text('Daftar Anggota Tim', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
           const SizedBox(height: 8),
-          StreamBuilder<QuerySnapshot>>(
+          StreamBuilder<FsSnapshot>(
             stream: FirebaseFirestore.instance.collection('users').snapshots(),
             builder: (context, snap) {
               if (!snap.hasData) return const Center(child: CircularProgressIndicator(color: kGold));

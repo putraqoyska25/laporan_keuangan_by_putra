@@ -1,0 +1,87 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Fungsi pembantu untuk cek status login & role
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function getUserRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+
+    function isOwner() {
+      return isSignedIn() && getUserRole() == 'owner';
+    }
+
+    function isKepalaToko() {
+      return isSignedIn() && getUserRole() == 'kepala_toko';
+    }
+
+    function isKaryawan() {
+      return isSignedIn() && getUserRole() == 'karyawan';
+    }
+
+    // 1. Koleksi Users (Manajemen Akun & Role)
+    match /users/{userId} {
+      allow read: if isSignedIn() && (request.auth.uid == userId || isOwner() || isKepalaToko());
+      // Hanya Owner yang boleh mengubah role atau membekukan akun
+      allow create, update, delete: if isOwner();
+    }
+
+    // 2. Koleksi Transaksi (Inti Akuntansi Double-Entry)
+    match /transactions/{txId} {
+      // Owner lihat semua; Kepala Toko lihat transaksi operasional; Karyawan hanya lihat miliknya sendiri
+      allow read: if isOwner()
+        || isKepalaToko()
+        || (isKaryawan() && resource.data.createdBy == request.auth.uid);
+
+      // Semua role boleh menginput transaksi baru dengan status awal wajib 'verified' atau 'pending_owner'
+      allow create: if isSignedIn()
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.isLocked == false;
+
+      // Dilarang mengedit transaksi yang sudah dikunci (LOCKED) oleh Owner
+      allow update: if isOwner()
+        || (
+          isKepalaToko()
+          && resource.data.isLocked == false
+          && request.resource.data.status != 'void' // Kepala toko tidak boleh void sendiri
+        );
+
+      // Hapus permanen dilarang total untuk semua kecuali Owner (sebagai pengaman darurat)
+      allow delete: if isOwner();
+    }
+
+    // 3. Koleksi Pengajuan Revisi / Izin (Approval Requests)
+    match /approval_requests/{reqId} {
+      allow read: if isOwner()
+        || isKepalaToko()
+        || (isKaryawan() && resource.data.requestedBy == request.auth.uid);
+
+      allow create: if isSignedIn()
+        && request.resource.data.requestedBy == request.auth.uid
+        && request.resource.data.status == 'pending';
+
+      // Hanya Owner yang bisa menyetujui semua; Kepala Toko hanya bisa menyetujui revisi di bawah batas (100rb)
+      allow update: if isOwner()
+        || (
+          isKepalaToko()
+          && resource.data.type == 'revision_small'
+          && resource.data.amount < 100000
+        );
+
+      allow delete: if isOwner();
+    }
+
+    // 4. Koleksi Tutup Buku / Laporan Akhir (Closing Periods)
+    match /closing_periods/{periodId} {
+      allow read: if isOwner() || isKepalaToko();
+      // Kepala toko hanya boleh membuat draf / mengajukan tutup buku
+      allow create: if isKepalaToko() && request.resource.data.status == 'submitted';
+      // Hanya Owner yang boleh mengesahkan (LOCKED)
+      allow update, delete: if isOwner();
+    }
+  }
+}

@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 // Alias tipe Firestore agar pendek & mudah dicek
 typedef FsSnapshot = QuerySnapshot<Map<String, dynamic>>;
 typedef FsDoc = QueryDocumentSnapshot<Map<String, dynamic>>;
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp();
@@ -378,14 +379,16 @@ class _LoginPageState extends State<LoginPage> {
         final cred = await FirebaseAuth.instance.createUserWithEmailAndPassword(email: email, password: pass);
         final uid = cred.user!.uid;
         final storeId = 'store_$uid';
+        final db = FirebaseFirestore.instance;
+        final batch = db.batch();
 
-        await FirebaseFirestore.instance.collection('stores').doc(storeId).set({
+        batch.set(db.collection('stores').doc(storeId), {
           'name': storeName,
           'ownerUid': uid,
           'createdAt': FieldValue.serverTimestamp(),
         });
 
-        await FirebaseFirestore.instance.collection('users').doc(uid).set({
+        batch.set(db.collection('users').doc(uid), {
           'name': name,
           'email': email,
           'role': 'owner',
@@ -394,10 +397,18 @@ class _LoginPageState extends State<LoginPage> {
           'status': 'active',
           'createdAt': FieldValue.serverTimestamp(),
         });
+
+        await batch.commit();
       } on FirebaseAuthException catch (e) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text(e.message ?? 'Pendaftaran gagal'), backgroundColor: kRed),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Gagal menyimpan profil: $e'), backgroundColor: kRed),
           );
         }
       } finally {
@@ -714,8 +725,17 @@ class _MainShellState extends State<MainShell> {
     _customToneName = prefs.getString('custom_tone_name') ?? 'Nada Bawaan HP';
 
     try {
-      final doc = await FirebaseFirestore.instance.collection('users').doc(widget.user.uid).get();
-      if (doc.exists && doc.data() != null) {
+      DocumentSnapshot<Map<String, dynamic>>? doc;
+      for (int i = 0; i < 5; i++) {
+        final res = await FirebaseFirestore.instance.collection('users').doc(widget.user.uid).get();
+        if (res.exists && res.data() != null) {
+          doc = res;
+          break;
+        }
+        await Future.delayed(const Duration(milliseconds: 800));
+      }
+
+      if (doc != null && doc.exists && doc.data() != null) {
         final d = doc.data()!;
         final status = (d['status'] ?? 'active').toString();
         if (status != 'active') {

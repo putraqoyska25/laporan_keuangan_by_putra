@@ -26,8 +26,10 @@ service cloud.firestore {
     // 1. Koleksi Users (Manajemen Akun & Role)
     match /users/{userId} {
       allow read: if isSignedIn() && (request.auth.uid == userId || isOwner() || isKepalaToko());
-      // Hanya Owner yang boleh mengubah role atau membekukan akun
-      allow create, update, delete: if isOwner();
+      // Izinkan pendaftaran akun sendiri pertama kali (Owner setup) atau Owner menambahkan user baru
+      allow create: if isSignedIn() && (request.auth.uid == userId || isOwner());
+      // Hanya Owner yang boleh mengubah role atau membekukan/menghapus akun
+      allow update, delete: if isOwner();
     }
 
     // 2. Koleksi Transaksi (Inti Akuntansi Double-Entry)

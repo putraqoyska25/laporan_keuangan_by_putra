@@ -5,8 +5,29 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Firebase.initializeApp();
-  runApp(const LaporanKeuanganApp());
+  try {
+    await Firebase.initializeApp().timeout(const Duration(seconds: 10));
+    runApp(const LaporanKeuanganApp());
+  } catch (e) {
+    runApp(
+      MaterialApp(
+        debugShowCheckedModeBanner: false,
+        home: Scaffold(
+          backgroundColor: const Color(0xFF0F172A),
+          body: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Center(
+              child: Text(
+                'Gagal inisialisasi Firebase:\n\n$e',
+                style: const TextStyle(color: Colors.redAccent, fontSize: 15),
+                textAlign: TextAlign.center,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 // ==========================================

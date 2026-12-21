@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "549228884347",
+    "project_id": "laporan-keuangan-by-putra",
+    "storage_bucket": "laporan-keuangan-by-putra.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:549228884347:android:c500f65973534c201e4dde",
+        "android_client_info": {
+          "package_name": "com.putra.laporan_keuangan_by_putra"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyC8w-5MneW4_QhguBH0jDkleNY7tiT_hK8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

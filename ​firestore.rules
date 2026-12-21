@@ -40,7 +40,8 @@ service cloud.firestore {
       // Semua role boleh menginput transaksi baru dengan status awal wajib 'verified' atau 'pending_owner'
       allow create: if isSignedIn()
         && request.resource.data.createdBy == request.auth.uid
-        && request.resource.data.isLocked == false;
+        && request.resource.data.isLocked == false
+        && (request.resource.data.status == 'verified' || request.resource.data.status == 'pending_owner');
 
       // Dilarang mengedit transaksi yang sudah dikunci (LOCKED) oleh Owner
       allow update: if isOwner()
